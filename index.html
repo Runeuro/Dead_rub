@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1015">
-<title>DEAD_RUB — Рабочее пространство</title>
+<title>Work</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2714%27 fill=%27%230d1015%27/%3E%3Cpath d=%27M43 42A22 22 0 0 1 22 8a23 23 0 1 0 34 29A21 21 0 0 1 43 42Z%27 fill=%27%23f4b65f%27/%3E%3C/svg%3E">
 <style>
 :root{
   --bg:#121212;
@@ -785,6 +786,11 @@ th{backdrop-filter:blur(10px)}
 @media(min-width:761px){.mobile-nav{display:none!important}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important}}
 
+
+.expense-history-search{margin:10px 0 14px;max-width:760px}
+.expense-history-search input{min-height:40px}
+.expense-history-search .btn{white-space:nowrap}
+.expense-search-match td{background:rgba(244,154,69,.035)}
 </style>
 
 <style>
@@ -1080,6 +1086,10 @@ html{scroll-behavior:smooth}
 
   <div class="expense-history" id="expenseHistory">
     <div class="history-title">История</div>
+    <div class="search expense-history-search">
+      <input id="expenseHistorySearch" type="search" placeholder="Поиск по истории: описание, номер, сумма или дата…" autocomplete="off" oninput="renderExpenseHistory()">
+      <button class="btn btn-sm" type="button" onclick="clearExpenseHistorySearch()" title="Очистить поиск">Очистить</button>
+    </div>
     <div id="expenseHistoryList"></div>
   </div>
 </section>
@@ -1796,25 +1806,54 @@ async function deleteExpenseHistory(id){
     toast('Таблица удалена из истории');
   }catch(e){toast('Не удалось удалить таблицу')}
 }
+function clearExpenseHistorySearch(){
+  const input=document.getElementById('expenseHistorySearch');
+  if(input){input.value='';input.focus()}
+  renderExpenseHistory();
+}
 function renderExpenseHistory(){
   const list=document.getElementById('expenseHistoryList');if(!list)return;
-  if(!expenseHistory.length){openExpenseHistoryIds.clear();list.innerHTML='<div class="card"><div class="empty">История пуста</div></div>';return}
+  const searchInput=document.getElementById('expenseHistorySearch');
+  const query=String(searchInput?.value||'').trim().toLocaleLowerCase('ru-RU');
+  const normalize=v=>String(v??'').toLocaleLowerCase('ru-RU').replace(/\s+/g,' ').trim();
+  if(!expenseHistory.length){
+    openExpenseHistoryIds.clear();
+    list.innerHTML='<div class="card"><div class="empty">История пуста</div></div>';
+    return;
+  }
   const validIds=new Set(expenseHistory.map(h=>h.id));
   openExpenseHistoryIds=new Set([...openExpenseHistoryIds].filter(id=>validIds.has(id)));
-  list.innerHTML=expenseHistory.map((h)=>{
+  const filtered=expenseHistory.map(h=>{
     const items=Array.isArray(h.items)?h.items:[];
+    const headerText=normalize([h.name,h.income,h.balance,h.total].join(' '));
+    const headerMatches=!!query&&headerText.includes(query);
+    const matchingItems=query?items.filter(it=>normalize([it.date,it.description,it.amount].join(' ')).includes(query)):items;
+    const matches=!query||headerMatches||matchingItems.length>0;
+    return {h,items,headerMatches,matchingItems,matches};
+  }).filter(x=>x.matches);
+
+  if(!filtered.length){
+    list.innerHTML=`<div class="card"><div class="empty">Ничего не найдено по запросу «${esc(query)}»</div></div>`;
+    return;
+  }
+
+  list.innerHTML=filtered.map(({h,items,headerMatches,matchingItems})=>{
     const expenseSum=roundMoney(items.reduce((s,i)=>s+Number(i.amount||0),0));
     const balanceAfter=roundMoney(Number(h.total||0));
     const balanceBefore=roundMoney(Number(h.balance||0));
     const income=h.income!==undefined&&h.income!==null?roundMoney(Number(h.income)):roundMoney(balanceBefore+expenseSum-balanceAfter);
     const incomeLabel=h.income!==undefined&&h.income!==null?'':'*';
-    const rows=items.length?items.map(it=>`
-      <tr>
+    // При поиске по названию периода показываем весь период; при поиске по строкам — только совпавшие расходы.
+    const shownItems=query&&!headerMatches?matchingItems:items;
+    const rows=shownItems.length?shownItems.map(it=>`
+      <tr class="expense-search-match">
         <td style="width:140px">${esc(it.date||'')}</td>
         <td>${esc(it.description||'')}</td>
         <td style="width:160px;text-align:right;font-variant-numeric:tabular-nums">${fmtMoney(it.amount)}</td>
-      </tr>`).join(''):'<tr><td colspan="3" class="empty">Пусто</td></tr>';
-    return `<div class="expense-history-item ${openExpenseHistoryIds.has(h.id)?'open':''}" id="expHist${h.id}">
+      </tr>`).join(''):'<tr><td colspan="3" class="empty">В этом периоде нет строк</td></tr>';
+    const isOpen=query?true:openExpenseHistoryIds.has(h.id);
+    const countLabel=query&&!headerMatches?`${shownItems.length} совпадений`:`${items.length} строк`;
+    return `<div class="expense-history-item ${isOpen?'open':''}" id="expHist${h.id}">
       <div class="expense-history-head" role="button" tabindex="0" onclick="toggleExpenseHistory(${h.id})" onkeydown="if(event.key==='Enter'||event.key===' ')toggleExpenseHistory(${h.id})">
         <span class="chevron">›</span>
         <span class="expense-history-date">${esc(h.name||'Без названия')}</span>
@@ -1822,7 +1861,7 @@ function renderExpenseHistory(){
           <span>Внесено <b>${fmtMoney(income)}${incomeLabel}</b></span>
           <span>Расходы <b>${fmtMoney(expenseSum)}</b></span>
           <span>Баланс <b>${fmtMoney(balanceAfter)}</b></span>
-          <span>${items.length} строк</span>
+          <span>${countLabel}</span>
         </span>
         <button class="btn btn-sm btn-danger" type="button" onclick="event.stopPropagation();deleteExpenseHistory(${h.id})">Удалить</button>
       </div>
@@ -1834,7 +1873,8 @@ function renderExpenseHistory(){
       </div>
     </div>`;
   }).join('');
-}function toggleExpenseHistory(id){
+}
+function toggleExpenseHistory(id){
   const el=document.getElementById('expHist'+id);if(!el)return;
   const open=!el.classList.contains('open');
   el.classList.toggle('open',open);
